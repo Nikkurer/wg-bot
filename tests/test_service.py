@@ -251,3 +251,21 @@ class TestClientService:
         assert "Address = 10.66.66.4/32" in retry.conf_text
         assert first.conf_text == retry.conf_text
         assert service.clients.load_issue("dave") is None
+
+    async def test_reissue_uses_current_addresses_and_preserves_owner(self, service, wg_admin, um):
+        service.clients.save_client("client", "pub", "10.66.66.2/32", "old", owner=42)
+        peer = PeerInfo("pub", ["10.66.66.8/32"])
+        wg_admin.list_peers.return_value = [peer]
+        wg_admin.interface_status.return_value = InterfaceStatus("wg0", "server", "UP", [peer])
+        um.add_user(42, "user")
+        um.add_user(43, "user")
+        with pytest.raises(ClientServiceError):
+            await service.reissue_profile("pub", actor_id=43, um=um)
+        with patch.object(service.clients, "read_private_key", return_value="priv"):
+            profile = await service.reissue_profile("pub", actor_id=42, um=um)
+        assert profile.record.owner == 42
+        assert profile.record.pubkey == "pub"
+        assert "10.66.66.8/32" in profile.conf_text
+        assert "PublicKey = server" in profile.conf_text
+        wg_admin.add_peer.assert_not_awaited()
+        wg_admin.rotate_peer.assert_not_awaited()

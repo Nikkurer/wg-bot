@@ -117,7 +117,7 @@ def main_menu(*, is_admin: bool, is_user: bool = True) -> ReplyKeyboardMarkup:
 
 
 def client_actions_keyboard(
-    pubkey: str, *, can_manage: bool, has_local_conf: bool = True, peer_exists: bool = True
+    pubkey: str, *, can_manage: bool, has_local_conf: bool = True, peer_exists: bool = True, can_reissue: bool = False
 ) -> InlineKeyboardMarkup | None:
     """Inline actions for a single client row in /listclients."""
     row = []
@@ -142,6 +142,8 @@ def client_actions_keyboard(
                 callback_data=build_callback_data(CB_REMOVE_ASK, pubkey),
             )
         )
+    if can_reissue and has_local_conf and peer_exists:
+        row.append(InlineKeyboardButton(text="Профиль", callback_data=build_callback_data("profile", pubkey)))
     return InlineKeyboardMarkup(inline_keyboard=[row]) if row else None
 
 

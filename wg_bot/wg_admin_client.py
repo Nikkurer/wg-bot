@@ -100,6 +100,8 @@ class WgAdminClient:
         allowed_ips: Optional[List[str]] = None,
         description: str = "",
         persistent_keepalive: Optional[int] = 25,
+        *,
+        endpoint: Optional[str] = None,
     ) -> None:
         """Добавить peer. Без allowed_ips wg-admin выделит IP из пула автоматически."""
         body: Dict[str, Any] = {
@@ -110,6 +112,8 @@ class WgAdminClient:
             body["allowed_ips"] = allowed_ips
         if persistent_keepalive is not None:
             body["persistent_keepalive"] = persistent_keepalive
+        if endpoint is not None:
+            body["endpoint"] = endpoint
         await self._request("POST", "/peer/add", json=body)
 
     async def update_peer(
@@ -179,15 +183,32 @@ class WgAdminClient:
             mismatch=[_parse_drift_mismatch(m) for m in data.get("mismatch") or []],
         )
 
+    async def interface_action(self, action: str) -> None:
+        if action not in {"reload", "restart", "up", "down"}:
+            raise ValueError("Unknown interface action")
+        await self._request("POST", f"/interface/{action}", timeout=150)
+
+    async def restore_config(self, backup: str = "") -> str:
+        data = await self._request(
+            "POST", "/config/restore", json={"backup": backup}, timeout=150
+        )
+        return data["restored_from"]
+
+    async def import_peers(self) -> tuple[list[str], list[str]]:
+        data = await self._request("POST", "/peer/import-from-wg", timeout=150)
+        return list(data.get("imported") or []), list(data.get("updated") or [])
+
     async def _request(
         self,
         method: str,
         path: str,
         json: Optional[Dict[str, Any]] = None,
+        *,
+        timeout: float = 30,
     ) -> Dict[str, Any]:
         client = await self._http()
         try:
-            response = await client.request(method, path, json=json)
+            response = await client.request(method, path, json=json, timeout=timeout)
         except httpx.RequestError as e:
             raise WgAdminError(f"wg-admin request failed: {e}") from e
 

@@ -166,10 +166,21 @@ async def send_clients_page(
     page: int = 0,
     *,
     actor_id: int,
+    search: str = "",
 ):
     """Отправляет страницу списка клиентов с пагинацией."""
     all_clients = await sorted_clients(service)
     clients = filter_clients_for_actor(all_clients, actor_id, um)
+    if search:
+        match = search.casefold()
+        clients = [
+            client for client in clients
+            if any(match in str(client.get(field) or "").casefold()
+                   for field in ("display_name", "storage_name", "pubkey", "ip", "ip_v6"))
+        ]
+        if not clients:
+            await message.answer("Пиры не найдены.")
+            return
     if not clients:
         empty = "Нет ваших клиентов." if not um.is_admin(actor_id) else "Нет клиентов."
         await message.answer(empty)
@@ -190,9 +201,14 @@ async def send_clients_page(
                 can_manage=can_manage,
                 has_local_conf=c["has_local_conf"],
                 peer_exists=c["peer_exists"],
+                can_reissue=can_manage and bool(c["storage_name"]),
             ),
         )
 
+    if search:
+        if total_pages > 1:
+            await message.answer(f"Показаны первые {CLIENTS_PAGE_SIZE} из {len(clients)}. Уточните запрос.")
+        return
     nav = clients_pagination_keyboard(page, total_pages)
     if nav:
         await message.answer(
@@ -586,3 +602,38 @@ async def cb_remove(callback: CallbackQuery, service: ClientService, um: UserMan
     except Exception:
         infoLog.error("Remove failed for %s: %s", name, traceback.format_exc())
         await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
+
+async def cmd_findpeer(message: Message, command: CommandObject, service: ClientService, um: UserManager):
+    actor_id = message.from_user.id
+    if not um.is_user(actor_id):
+        await message.answer("Доступ запрещён.")
+        return
+    query = (command.args or "").strip()
+    if not query:
+        await message.answer("/findpeer <имя, адрес или публичный ключ>")
+        return
+    try:
+        await send_clients_page(message, service, um, actor_id=actor_id, search=query)
+    except ClientServiceError as exc:
+        infoLog.warning("Peer search failed: %s", exc)
+        await message.answer(user_facing_error(exc))
+
+
+async def cb_reissue(callback: CallbackQuery, service: ClientService, um: UserManager):
+    actor_id = callback.from_user.id
+    if not um.is_user(actor_id):
+        await callback.answer("Доступ запрещён.", show_alert=True)
+        return
+    public_key = parse_callback_suffix(callback.data, "profile")
+    try:
+        result = await service.reissue_profile(public_key, actor_id=actor_id, um=um)
+        await send_client_profile(callback.message, service, result)
+    except (ClientManagerError, ClientServiceError) as exc:
+        infoLog.warning("Profile reissue failed: %s", exc)
+        await callback.answer(user_facing_error(exc), show_alert=True)
+        return
+    except Exception:
+        infoLog.exception("Profile delivery failed")
+        await callback.answer("Выдача прервалась. Нажмите «Профиль» ещё раз.", show_alert=True)
+        return
+    await callback.answer()

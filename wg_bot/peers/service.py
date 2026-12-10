@@ -64,7 +64,7 @@ class ClientService:
         async with self._profile_lock(name):
             issue = self.clients.load_issue(name)
             if issue is not None:
-                if issue.old_public_key or issue.actor_id != actor_id:
+                if issue.reissue or issue.old_public_key or issue.actor_id != actor_id:
                     raise ClientServiceError(CLIENT_ALREADY_EXISTS)
             elif self.clients.name_exists(name):
                 raise ClientServiceError(CLIENT_ALREADY_EXISTS)
@@ -146,11 +146,40 @@ class ClientService:
         issue = self.clients.load_issue(name)
         if not issue or issue.actor_id != actor_id:
             raise ClientServiceError(CLIENT_NOT_FOUND)
+        if issue.reissue:
+            return await self.reissue_profile(issue.public_key, actor_id=actor_id, um=um)
         if issue.old_public_key:
             return await self.rotate_client(
                 name, actor_id=actor_id, um=um, expected_pubkey=issue.old_public_key
             )
         return await self.create_client(name, actor_id=actor_id)
+
+    async def reissue_profile(
+        self, public_key: str, *, actor_id: int, um: UserManager
+    ) -> CreateClientResult:
+        client = client_by_pubkey(await self.list_clients_merged(), public_key)
+        if not client or not can_manage_client(actor_id, um, client):
+            raise ClientServiceError(ACCESS_DENIED)
+        name = client["storage_name"]
+        if not name or not client["has_local_conf"] or not client["peer_exists"]:
+            raise ClientServiceError(PROFILE_STALE)
+        async with self._profile_lock(name):
+            record = self.clients.load_client(name)
+            if record.pubkey != public_key or not can_manage_client(
+                actor_id, um, _merge_client(record, None)
+            ):
+                raise ClientServiceError(ACCESS_DENIED)
+            issue = self.clients.load_issue(name)
+            if issue:
+                if not issue.reissue or issue.actor_id != actor_id:
+                    raise ClientServiceError(PROFILE_PENDING)
+            else:
+                private_key = self.clients.read_private_key(name, public_key)
+                issue = ProfileIssue(
+                    name, actor_id, private_key, public_key, peer_applied=True, reissue=True
+                )
+                self.clients.save_issue(issue)
+            return await self._resume_issue(issue)
 
     async def _start_issue(
         self, name: str, actor_id: int, old_public_key: Optional[str] = None
@@ -176,14 +205,23 @@ class ClientService:
         try:
             peer = await self._apply_issue(issue)
             client_ip, client_ip_v6 = self.clients.parse_peer_ips(peer.allowed_ips)
-            if not issue.old_public_key and self.cfg.wg_subnet_v6 and client_ip and not client_ip_v6:
+            if not issue.reissue and not issue.old_public_key and self.cfg.wg_subnet_v6 and client_ip and not client_ip_v6:
                 ipv6 = self.clients.derive_ipv6_from_ipv4(client_ip)
                 await self.wg_admin.update_peer(
                     public_key=issue.public_key, allowed_ips=[*peer.allowed_ips, ipv6]
                 )
                 peer = await self._get_peer_by_pubkey(issue.public_key)
                 client_ip, client_ip_v6 = self.clients.parse_peer_ips(peer.allowed_ips)
-            server_key = await self._server_public_key()
+            if issue.reissue:
+                status = await self.wg_admin.interface_status()
+                active = next((item for item in status.peers if item.public_key == issue.public_key), None)
+                if status.state != "UP" or not active or _address_set(active.allowed_ips) != _address_set(peer.allowed_ips):
+                    raise ClientServiceError(PROFILE_STALE)
+                server_key = status.public_key
+                if not server_key:
+                    raise ClientServiceError(PROFILE_STALE)
+            else:
+                server_key = await self._server_public_key()
             conf_text = self.clients.build_client_conf(
                 issue.private_key, client_ip, client_ip_v6, server_public_key=server_key
             )
@@ -238,7 +276,7 @@ class ClientService:
             await send_qr(result)
             self.clients.finish_issue(issue)
 
-    async def list_clients_merged(self) -> List[dict]:
+    async def list_clients_merged(self, *, runtime_peers: list[PeerInfo] | None = None) -> List[dict]:
         """Link local profiles to live peers by public key."""
         local = self.clients.list_local_clients()
         try:
@@ -247,6 +285,7 @@ class ClientService:
             raise ClientServiceError(f"Failed to list peers: {e}") from e
 
         by_pub = {p.public_key: p for p in peers}
+        runtime = None if runtime_peers is None else {peer.public_key: peer for peer in runtime_peers}
         local_counts = Counter(record.pubkey for record in local)
         issues = {issue.name: issue for issue in self.clients.list_issues()}
 
@@ -258,6 +297,11 @@ class ClientService:
                 continue
             peer = by_pub.get(rec.pubkey)
             item = _merge_client(rec, peer)
+            if runtime is not None and rec.pubkey not in runtime:
+                item["profile_status"] = "peer_missing"
+            elif runtime is not None and item["profile_status"] == "current":
+                if _address_set([rec.client_ip, rec.client_ip_v6]) != _address_set(runtime[rec.pubkey].allowed_ips):
+                    item["profile_status"] = "addresses_changed"
             if rec.name in issues:
                 item["issuance_pending"] = True
             result.append(item)

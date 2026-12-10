@@ -51,6 +51,7 @@ class ProfileIssue:
     old_public_key: Optional[str] = None
     peer_applied: bool = False
     document_sent: bool = False
+    reissue: bool = False
 
 
 class ClientManager:
@@ -333,6 +334,30 @@ class ClientManager:
         record = self.load_client(name)
         with open(record.conf_path, "r", encoding="utf-8") as f:
             return f.read()
+
+    def read_private_key(self, name: str, expected_pubkey: str) -> str:
+        section = ""
+        for raw in self.read_conf(name).splitlines():
+            line = raw.partition("#")[0].strip()
+            if line.startswith("["):
+                section = line
+                continue
+            key, _, value = line.partition("=")
+            if section == "[Interface]" and key.strip().lower() == "privatekey":
+                private_key = value.strip()
+                break
+        else:
+            raise ClientManagerError("Private key missing from profile")
+        try:
+            result = subprocess.run(
+                ["wg", "pubkey"], input=private_key + "\n", capture_output=True,
+                text=True, check=True, env={"PATH": "/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ClientManagerError("Cannot verify client private key") from exc
+        if result.stdout.strip() != expected_pubkey:
+            raise ClientManagerError("Client public key mismatch")
+        return private_key
 
     def update_client_after_rotate(
         self, name: str, new_pubkey: str, conf_text: str

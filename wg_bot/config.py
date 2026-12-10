@@ -55,6 +55,7 @@ class BotConfig:
     persistent_keepalive: int = 25
     status_online_threshold_sec: int = 180
     client_profile_template: Optional[str] = None
+    wg_backend: str = "wireguard"
 
     def as_dict(self) -> dict:
         """Словарь для обратной совместимости с handlers v1."""
@@ -144,6 +145,9 @@ def load_config(path: str, *, check_client_dir: bool = True) -> BotConfig:
     if check_client_dir and not os.path.isdir(client_dir):
         raise ConfigError(f"CLIENT_DIR not found: {client_dir}")
 
+    backend = raw.get("WG_BACKEND", "wireguard")
+    if backend not in ("wireguard", "amneziawg-docker"):
+        raise ConfigError("WG_BACKEND must be wireguard or amneziawg-docker")
     cfg = BotConfig(
         client_dir=client_dir,
         wg_subnet=str(raw["WG_SUBNET"]),
@@ -163,6 +167,7 @@ def load_config(path: str, *, check_client_dir: bool = True) -> BotConfig:
         persistent_keepalive=int(raw.get("PERSISTENT_KEEPALIVE", 25)),
         status_online_threshold_sec=int(raw.get("STATUS_ONLINE_THRESHOLD_SEC", 180)),
         client_profile_template=_load_profile_template(path, raw.get("CLIENT_PROFILE_TEMPLATE")),
+        wg_backend=backend,
     )
 
     for cfg_field, env_name in ENV_OVERRIDES.items():

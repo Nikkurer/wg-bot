@@ -6,12 +6,18 @@ from functools import partial
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, StateFilter
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 
 from wg_bot.bootstrap import enrich_from_wg_admin
 from wg_bot.config import ConfigError, load_config
 from wg_bot.peers.service import ClientService
 from wg_bot.telegram.command_menu import apply_command_menus
+from wg_bot.telegram.handlers.admin import (
+    cb_interface,
+    cmd_interface,
+    cmd_ippool,
+    cmd_peer_admin,
+)
 from wg_bot.telegram.handlers.common import (
     cmd_help,
     cmd_start,
@@ -31,11 +37,13 @@ from wg_bot.telegram.handlers.operators import (
 from wg_bot.telegram.handlers.peers import (
     cb_addclient_cancel,
     cb_clients_page,
+    cb_reissue,
     cb_remove,
     cb_rotate,
     cb_rotate_ask,
     cb_stats,
     cmd_addclient,
+    cmd_findpeer,
     cmd_listclients,
     cmd_removeclient,
     cmd_resumeprofile,
@@ -183,7 +191,7 @@ async def main():
     service = ClientService(bot_cfg, wg_admin)
 
     bot = Bot(token=bot_cfg.telegram_token)
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(storage=MemoryStorage(), events_isolation=SimpleEventIsolation())
     dp.message.outer_middleware(PrivateChatMiddleware())
     dp.callback_query.outer_middleware(PrivateChatMiddleware())
 
@@ -213,6 +221,24 @@ async def main():
     dp.message.register(partial(cmd_listusers, um=um), Command("listusers"))
     dp.message.register(partial(cmd_adduser, um=um), Command("adduser"))
     dp.message.register(partial(cmd_removeuser, um=um), Command("removeuser"))
+
+    dp.message.register(
+        partial(cmd_peer_admin, api=wg_admin, um=um), Command("peeradd", "peeredit")
+    )
+    dp.message.register(partial(cmd_ippool, api=wg_admin, um=um), Command("ippool"))
+    dp.message.register(
+        partial(cmd_interface, service=service, um=um), Command("interface")
+    )
+    dp.message.register(
+        partial(cmd_findpeer, service=service, um=um), Command("findpeer")
+    )
+    dp.callback_query.register(
+        partial(cb_interface, service=service, um=um),
+        F.data.in_({"interface:confirm", "interface:cancel"}),
+    )
+    dp.callback_query.register(
+        partial(cb_reissue, service=service, um=um), F.data.startswith("profile:")
+    )
 
     menu_handler = partial(
         handle_menu, wg_admin=wg_admin, cfg=bot_cfg, service=service, um=um
