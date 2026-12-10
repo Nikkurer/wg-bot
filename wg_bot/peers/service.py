@@ -11,19 +11,19 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, List, Optional
 from weakref import WeakValueDictionary
 
-from client_list import client_by_pubkey
-from client_manager import ClientManager, ClientManagerError, ClientRecord, ProfileIssue
-from client_ownership import can_manage_client
-from config import BotConfig
-from messages import (
+from wg_bot.peers.listing import client_by_pubkey
+from wg_bot.peers.profiles import ClientManager, ClientManagerError, ClientRecord, ProfileIssue
+from wg_bot.peers.ownership import can_manage_client
+from wg_bot.config import BotConfig
+from wg_bot.messages import (
     ACCESS_DENIED,
     CLIENT_ALREADY_EXISTS,
     CLIENT_NOT_FOUND,
     PROFILE_PENDING,
     PROFILE_STALE,
 )
-from users import UserManager
-from wg_admin_client import PeerInfo, WgAdminClient, WgAdminError
+from wg_bot.users import UserManager
+from wg_bot.wg_admin_client import PeerInfo, WgAdminClient, WgAdminError
 
 
 class ClientServiceError(Exception):

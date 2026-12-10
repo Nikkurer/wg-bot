@@ -10,7 +10,7 @@ Telegram-бот для управления клиентами WireGuard на **
 uv venv && uv sync
 cp config.yaml.example config.yaml   # ALLOWED_USERS, SERVER_ENDPOINT
 export TELEGRAM_TOKEN=...            # или положить в .env
-uv run python main.py -c config.yaml
+uv run python -m wg_bot -c config.yaml
 ```
 
 ## Деплой на сервер (Docker, рекомендуется)
@@ -45,15 +45,15 @@ docker compose up -d --build
 
 | Модуль               | Назначение                         |
 | -------------------- | ---------------------------------- |
-| `main.py`            | Telegram (aiogram), handlers       |
-| `keyboards.py`       | Reply-меню и inline-кнопки         |
-| `client_list.py`     | Пагинация и lookup клиентов по pubkey |
+| `wg_bot/app.py`            | Telegram (aiogram), handlers       |
+| `wg_bot/telegram/keyboards.py`       | Reply-меню и inline-кнопки         |
+| `wg_bot/peers/listing.py`     | Пагинация и lookup клиентов по pubkey |
 | `states.py`          | FSM-состояния диалогов             |
-| `config.py`          | Загрузка конфигурации              |
-| `wg_admin_client.py` | HTTP-клиент wg-admin (Unix socket) |
-| `client_manager.py`  | Keygen, IP, client `.conf`, файлы  |
-| `service.py`         | Orchestration create/delete/rotate |
-| `users.py`           | RBAC операторов                    |
+| `wg_bot/config.py`          | Загрузка конфигурации              |
+| `wg_bot/wg_admin_client.py` | HTTP-клиент wg-admin (Unix socket) |
+| `wg_bot/peers/profiles.py`  | Keygen, IP, client `.conf`, файлы  |
+| `wg_bot/peers/service.py`         | Orchestration create/delete/rotate |
+| `wg_bot/users.py`           | RBAC операторов                    |
 
 
 ## Интерфейс (кнопки)
@@ -80,7 +80,7 @@ docker compose up -d --build
 
 ## Пользователи и роли
 
-Доступ к боту разграничен по ролям (`users.py`).
+Доступ к боту разграничен по ролям (`wg_bot/users.py`).
 
 | Роль         | Как назначается                                  | Права                                              |
 | ------------ | ------------------------------------------------ | -------------------------------------------------- |

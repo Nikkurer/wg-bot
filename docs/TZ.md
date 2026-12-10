@@ -473,7 +473,7 @@ Requires=wg-admin.service
 [Service]
 User=deploy
 Group=wg-admin
-ExecStart=/opt/wg-bot/.venv/bin/python main.py -c /etc/wg-bot/config.yaml
+ExecStart=/opt/wg-bot/.venv/bin/python -m wg_bot -c /etc/wg-bot/config.yaml
 Restart=always
 
 [Install]

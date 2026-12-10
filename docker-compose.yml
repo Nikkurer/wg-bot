@@ -35,7 +35,7 @@ services:
       - ${HOST_BOT_STATE_DIR:-${BOT_STATE_DIR:-./state}}:/app/state
       # Каталог с config.yaml на хосте (не mount файла — иначе Docker создаст пустой каталог)
       - ${HOST_CONFIG_DIR:-${CONFIG_DIR:-.}}:/config:ro
-    command: ["python", "main.py", "-c", "/config/config.yaml"]
+    command: ["python", "-m", "wg_bot", "-c", "/config/config.yaml"]
     healthcheck:
       test: ["CMD-SHELL", "test -S /run/wg-admin/wg-admin.sock"]
       interval: 30s

@@ -27,7 +27,7 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
-from operator_add import ADD_USER_REQUEST_ID
+from wg_bot.operator_add import ADD_USER_REQUEST_ID
 
 # --- Reply menu labels ---
 BTN_PICK_USER = "👤 Выбрать пользователя"

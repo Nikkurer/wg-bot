@@ -13,8 +13,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
-from config import BotConfig
-from messages import CLIENT_ALREADY_EXISTS, CLIENT_NOT_FOUND, INVALID_CLIENT_NAME
+from wg_bot.config import BotConfig
+from wg_bot.messages import CLIENT_ALREADY_EXISTS, CLIENT_NOT_FOUND, INVALID_CLIENT_NAME
 
 NAME_PATTERN = re.compile(r"^[a-z0-9_-]+$")
 PRIVATE_TOKEN = "__WGCTL_PRIVATE_KEY__"

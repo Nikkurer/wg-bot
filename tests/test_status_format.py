@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from config import BotConfig
-from status_format import (
+from wg_bot.config import BotConfig
+from wg_bot.telegram.status_format import (
     count_clients_online,
     format_client_summary_line,
     format_drift_status_line,
@@ -15,7 +15,7 @@ from status_format import (
     format_vpn_server_line,
     is_client_online,
 )
-from wg_admin_client import DriftReport, DriftPeer, InterfaceStatus
+from wg_bot.wg_admin_client import DriftReport, DriftPeer, InterfaceStatus
 
 
 @pytest.fixture

@@ -8,7 +8,7 @@ from aiogram import BaseMiddleware
 from aiogram.enums import ChatType
 from aiogram.types import TelegramObject
 
-from messages import PRIVATE_CHAT_CALLBACK, PRIVATE_CHAT_ONLY
+from wg_bot.messages import PRIVATE_CHAT_CALLBACK, PRIVATE_CHAT_ONLY
 
 
 def private_chat(event: TelegramObject) -> Optional[ChatType]:

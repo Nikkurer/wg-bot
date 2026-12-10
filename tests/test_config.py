@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from config import BotConfig, ConfigError, load_config
+from wg_bot.config import BotConfig, ConfigError, load_config
 
 
 @pytest.fixture

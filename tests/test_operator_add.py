@@ -1,4 +1,4 @@
-from operator_add import (
+from wg_bot.operator_add import (
     ADD_USER_REQUEST_ID,
     contact_user_id_or_error,
     format_operator_display,

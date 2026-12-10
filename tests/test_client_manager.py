@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import pytest
 
-from client_manager import ClientManager, ClientManagerError
-from config import BotConfig
-from messages import INVALID_CLIENT_NAME
+from wg_bot.peers.profiles import ClientManager, ClientManagerError
+from wg_bot.config import BotConfig
+from wg_bot.messages import INVALID_CLIENT_NAME
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ class TestClientManager:
             manager.validate_name("bad name")
 
     def test_generate_keypair(self, manager):
-        with patch("client_manager.subprocess.run") as mock_run:
+        with patch("wg_bot.peers.profiles.subprocess.run") as mock_run:
             mock_run.side_effect = [
                 type("R", (), {"stdout": "privkey", "returncode": 0})(),
                 type("R", (), {"stdout": "pubkey", "returncode": 0})(),

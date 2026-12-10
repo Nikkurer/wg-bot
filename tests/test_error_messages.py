@@ -1,20 +1,20 @@
 """Tests for error_messages.py."""
 
-from client_manager import ClientManagerError
-from error_messages import (
+from wg_bot.peers.profiles import ClientManagerError
+from wg_bot.telegram.error_messages import (
     GENERIC_CLIENT_ERROR,
     GENERIC_ERROR,
     admin_diagnostic_detail,
     format_drift_error,
     user_facing_error,
 )
-from messages import (
+from wg_bot.messages import (
     ACCESS_DENIED,
     CLIENT_ALREADY_EXISTS,
     INVALID_CLIENT_NAME,
 )
-from service import ClientServiceError
-from users import UserManagerError
+from wg_bot.peers.service import ClientServiceError
+from wg_bot.users import UserManagerError
 
 
 class TestUserFacingError:

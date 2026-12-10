@@ -1,5 +1,4 @@
 import argparse
-import asyncio
 import datetime
 import html
 import io
@@ -25,30 +24,30 @@ from aiogram.types import (
     Message,
     ReplyKeyboardRemove,
 )
-from bootstrap import enrich_from_wg_admin
-from client_list import (
+from wg_bot.bootstrap import enrich_from_wg_admin
+from wg_bot.peers.listing import (
     CLIENTS_PAGE_SIZE,
     client_by_name,
     client_by_pubkey,
     paginate_clients,
     sort_clients,
 )
-from client_manager import ClientManagerError
-from client_ownership import (
+from wg_bot.peers.profiles import ClientManagerError
+from wg_bot.peers.ownership import (
     can_manage_client,
     can_view_client,
     filter_clients_for_actor,
     format_owner_label,
 )
-from config import BotConfig, ConfigError, load_config
-from error_messages import (
+from wg_bot.config import BotConfig, ConfigError, load_config
+from wg_bot.telegram.error_messages import (
     GENERIC_CALLBACK_ALERT,
     GENERIC_ERROR,
     format_drift_error,
     user_facing_error,
 )
-from private_chat import PrivateChatMiddleware
-from keyboards import (
+from wg_bot.telegram.private_chat import PrivateChatMiddleware
+from wg_bot.telegram.keyboards import (
     ADMIN_MENU_BUTTONS,
     BTN_ADD_CLIENT,
     BTN_CLIENTS,
@@ -86,18 +85,18 @@ from keyboards import (
     remove_confirm_keyboard,
     rotate_confirm_keyboard,
 )
-from operator_add import (
+from wg_bot.operator_add import (
     ADD_USER_REQUEST_ID,
     contact_user_id_or_error,
     format_operator_display,
     format_person_name,
     pending_profile_from_fsm,
 )
-from service import ClientService, ClientServiceError, CreateClientResult
-from states import AddClientStates, AddUserStates
-from status_format import format_status_error, format_status_message
-from users import UserManager
-from wg_admin_client import DriftReport, WgAdminClient, WgAdminError
+from wg_bot.peers.service import ClientService, ClientServiceError, CreateClientResult
+from wg_bot.telegram.states import AddClientStates, AddUserStates
+from wg_bot.telegram.status_format import format_status_error, format_status_message
+from wg_bot.users import UserManager
+from wg_bot.wg_admin_client import DriftReport, WgAdminClient, WgAdminError
 
 # --- Logging setup ---
 infoLog = logging.getLogger("wg_bot_info")
@@ -1588,7 +1587,3 @@ async def main():
         await dp.start_polling(bot)
     finally:
         await wg_admin.close()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())

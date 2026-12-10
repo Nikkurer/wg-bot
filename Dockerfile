@@ -20,7 +20,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-COPY main.py config.py client_manager.py client_ownership.py client_list.py operator_add.py wg_admin_client.py service.py bootstrap.py users.py keyboards.py states.py status_format.py messages.py error_messages.py private_chat.py ./
+COPY wg_bot/ ./wg_bot/
 
 RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin wgbot \
     && mkdir -p /var/lib/wg/clients /app/state \
@@ -28,4 +28,4 @@ RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin wgbot \
 
 USER wgbot
 
-CMD ["python", "main.py", "-c", "/config/config.yaml"]
+CMD ["python", "-m", "wg_bot", "-c", "/config/config.yaml"]

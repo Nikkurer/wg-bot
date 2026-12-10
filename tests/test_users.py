@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from users import UserManager, UserManagerError
+from wg_bot.users import UserManager, UserManagerError
 
 
 @pytest.fixture

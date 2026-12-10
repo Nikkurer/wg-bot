@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import html
 
-from client_manager import ClientManagerError
-from messages import (
+from wg_bot.peers.profiles import ClientManagerError
+from wg_bot.messages import (
     ACCESS_DENIED,
     CLIENT_ALREADY_EXISTS,
     CLIENT_NOT_FOUND,
@@ -14,8 +14,8 @@ from messages import (
     PROFILE_STALE,
     ROTATE_MANUAL_REISSUE,
 )
-from service import ClientServiceError
-from users import UserManagerError
+from wg_bot.peers.service import ClientServiceError
+from wg_bot.users import UserManagerError
 
 GENERIC_ERROR = (
     "Произошла ошибка. Попробуйте позже или обратитесь к администратору."

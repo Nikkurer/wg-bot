@@ -1,6 +1,6 @@
 import pytest
 
-from client_list import (
+from wg_bot.peers.listing import (
     CLIENTS_PAGE_SIZE,
     WG_PUBKEY_LEN,
     client_by_name,
@@ -8,7 +8,7 @@ from client_list import (
     paginate_clients,
     sort_clients,
 )
-from keyboards import (
+from wg_bot.telegram.keyboards import (
     BTN_ADD_CLIENT,
     BTN_PICK_USER,
     CB_CLIENTS_PAGE,

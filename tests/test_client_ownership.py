@@ -6,13 +6,13 @@ import tempfile
 
 import pytest
 
-from client_ownership import (
+from wg_bot.peers.ownership import (
     can_manage_client,
     can_view_client,
     filter_clients_for_actor,
     format_owner_label,
 )
-from users import UserManager
+from wg_bot.users import UserManager
 
 
 @pytest.fixture

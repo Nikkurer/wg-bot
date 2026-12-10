@@ -6,8 +6,8 @@ import datetime
 import html
 from typing import Any, Dict, List, Optional
 
-from config import BotConfig
-from wg_admin_client import DriftReport, InterfaceStatus
+from wg_bot.config import BotConfig
+from wg_bot.wg_admin_client import DriftReport, InterfaceStatus
 
 DEFAULT_ONLINE_THRESHOLD_SEC = 180
 

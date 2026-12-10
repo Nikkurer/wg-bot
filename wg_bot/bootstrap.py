@@ -6,8 +6,8 @@ import dataclasses
 import logging
 from typing import Optional
 
-from config import BotConfig, ConfigError
-from wg_admin_client import WgAdminClient, WgAdminError
+from wg_bot.config import BotConfig, ConfigError
+from wg_bot.wg_admin_client import WgAdminClient, WgAdminError
 
 
 async def enrich_from_wg_admin(

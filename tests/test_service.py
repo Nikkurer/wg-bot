@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from client_manager import ClientManager, ClientManagerError
-from messages import INVALID_CLIENT_NAME
-from config import BotConfig
-from service import ClientService, ClientServiceError
-from users import UserManager
-from wg_admin_client import InterfaceStatus, PeerInfo, WgAdminClient, WgAdminError
+from wg_bot.peers.profiles import ClientManager, ClientManagerError
+from wg_bot.messages import INVALID_CLIENT_NAME
+from wg_bot.config import BotConfig
+from wg_bot.peers.service import ClientService, ClientServiceError
+from wg_bot.users import UserManager
+from wg_bot.wg_admin_client import InterfaceStatus, PeerInfo, WgAdminClient, WgAdminError
 
 
 @pytest.fixture

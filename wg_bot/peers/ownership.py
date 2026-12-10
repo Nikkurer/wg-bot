@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from operator_add import format_operator_display
-from users import UserManager
+from wg_bot.operator_add import format_operator_display
+from wg_bot.users import UserManager
 
 
 def format_owner_label(owner_id: Optional[int], um: UserManager) -> str:

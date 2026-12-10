@@ -1,4 +1,4 @@
-from client_list import (
+from wg_bot.peers.listing import (
     CLIENTS_PAGE_SIZE,
     WG_PUBKEY_LEN,
     client_by_name,

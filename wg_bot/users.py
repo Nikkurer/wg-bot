@@ -3,7 +3,7 @@ import os
 import tempfile
 from typing import List, Dict, Optional
 
-from operator_add import profile_from_fields
+from wg_bot.operator_add import profile_from_fields
 
 _VALID_ROLES = frozenset({"admin", "user"})
 _PROFILE_KEYS = frozenset({"first_name", "last_name", "username"})

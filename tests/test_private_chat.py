@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 from aiogram.enums import ChatType
 
-from messages import PRIVATE_CHAT_CALLBACK
-from private_chat import PrivateChatMiddleware, is_private_chat, private_chat
+from wg_bot.messages import PRIVATE_CHAT_CALLBACK
+from wg_bot.telegram.private_chat import PrivateChatMiddleware, is_private_chat, private_chat
 
 
 def _message(chat_type: ChatType):

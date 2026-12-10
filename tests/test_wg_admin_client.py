@@ -2,7 +2,7 @@
 import httpx
 import pytest
 
-from wg_admin_client import (
+from wg_bot.wg_admin_client import (
     AllocatedIPsReport,
     DriftReport,
     InterfaceStatus,
