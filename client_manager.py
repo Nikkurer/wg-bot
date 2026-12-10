@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
@@ -17,6 +17,14 @@ from config import BotConfig
 from messages import CLIENT_ALREADY_EXISTS, CLIENT_NOT_FOUND, INVALID_CLIENT_NAME
 
 NAME_PATTERN = re.compile(r"^[a-z0-9_-]+$")
+PRIVATE_TOKEN = "__WGCTL_PRIVATE_KEY__"
+ADDRESS_TOKEN = "__WGCTL_ADDRESS__"
+SERVER_TOKEN = "__WGCTL_SERVER_PUBLIC_KEY__"
+PROFILE_SLOTS = {
+    ("[Interface]", "privatekey"): PRIVATE_TOKEN,
+    ("[Interface]", "address"): ADDRESS_TOKEN,
+    ("[Peer]", "publickey"): SERVER_TOKEN,
+}
 
 
 class ClientManagerError(Exception):
@@ -32,6 +40,17 @@ class ClientRecord:
     client_ip_v6: Optional[str] = None
     created_at: Optional[str] = None
     owner: Optional[int] = None
+
+
+@dataclass
+class ProfileIssue:
+    name: str
+    actor_id: int
+    private_key: str = field(repr=False)
+    public_key: str
+    old_public_key: Optional[str] = None
+    peer_applied: bool = False
+    document_sent: bool = False
 
 
 class ClientManager:
@@ -55,6 +74,8 @@ class ClientManager:
         os.makedirs(self.client_dir, exist_ok=True)
         if verify_dir:
             self._check_client_dir()
+        if cfg.client_profile_template is not None:
+            self._validate_profile_template(cfg.client_profile_template)
 
     def _check_client_dir(self) -> None:
         uid = os.getuid()
@@ -68,7 +89,7 @@ class ClientManager:
 
     @staticmethod
     def validate_name(name: str) -> None:
-        if not name or not NAME_PATTERN.match(name.lower()):
+        if not name or not NAME_PATTERN.fullmatch(name.lower()):
             raise ClientManagerError(INVALID_CLIENT_NAME)
 
     def name_exists(self, name: str) -> bool:
@@ -102,26 +123,24 @@ class ClientManager:
 
     def parse_peer_ips(self, allowed_ips: List[str]) -> Tuple[str, Optional[str]]:
         """Разбирает allowed_ips peer-а из wg-admin на IPv4 и IPv6 для client conf."""
-        client_ip: Optional[str] = None
-        client_ip_v6: Optional[str] = None
+        ipv4 = []
+        ipv6 = []
         for cidr in allowed_ips:
             try:
                 iface = ipaddress.ip_interface(cidr)
             except ValueError:
                 continue
-            if iface.version == 4 and client_ip is None:
-                client_ip = cidr
-            elif iface.version == 6 and client_ip_v6 is None:
-                client_ip_v6 = cidr
-        if not client_ip:
-            raise ClientManagerError("Peer has no IPv4 in allowed_ips")
-        return client_ip, client_ip_v6
+            addresses = ipv4 if iface.version == 4 else ipv6
+            addresses.append(cidr)
+        if not ipv4 and not ipv6:
+            raise ClientManagerError("Peer has no address in allowed_ips")
+        return ", ".join(ipv4), ", ".join(ipv6) or None
 
     def derive_ipv6_from_ipv4(self, client_ip: str) -> Optional[str]:
         """Строит IPv6 клиента по последнему октету IPv4 (fd66:66::N/128)."""
         if not self.wg_subnet_v6:
             return None
-        host = client_ip.split("/")[0]
+        host = client_ip.split(",", 1)[0].split("/")[0]
         last = int(host.split(".")[-1])
         v6 = ipaddress.ip_address(int(self.wg_subnet_v6.network_address) + last)
         if v6 not in self.wg_subnet_v6:
@@ -133,17 +152,26 @@ class ClientManager:
         private_key: str,
         client_ip: str,
         client_ip_v6: Optional[str] = None,
+        *,
+        server_public_key: Optional[str] = None,
     ) -> str:
         cfg = self.cfg
-        if not cfg.server_public_key:
+        server_public_key = server_public_key or cfg.server_public_key
+        if not server_public_key:
             raise ClientManagerError("SERVER_PUBLIC_KEY not configured")
+
+        addresses = ", ".join(filter(None, (client_ip, client_ip_v6)))
+
+        if cfg.client_profile_template is not None:
+            return (
+                cfg.client_profile_template.replace(PRIVATE_TOKEN, private_key)
+                .replace(ADDRESS_TOKEN, addresses)
+                .replace(SERVER_TOKEN, server_public_key)
+            )
+
         endpoint = cfg.client_endpoint()
         if not endpoint:
             raise ClientManagerError("SERVER_ENDPOINT or SERVER_IP not configured")
-
-        addresses = client_ip
-        if client_ip_v6:
-            addresses = f"{client_ip}, {client_ip_v6}"
 
         lines = [
             "[Interface]",
@@ -153,13 +181,87 @@ class ClientManager:
             f"MTU = {cfg.wg_mtu}",
             "",
             "[Peer]",
-            f"PublicKey = {cfg.server_public_key}",
+            f"PublicKey = {server_public_key}",
             f"AllowedIPs = {cfg.client_allowed_ips}",
             f"Endpoint = {endpoint}",
             f"PersistentKeepalive = {cfg.persistent_keepalive}",
             "",
         ]
         return "\n".join(lines)
+
+    @staticmethod
+    def _validate_profile_template(template: str) -> None:
+        remaining = dict(PROFILE_SLOTS)
+        sections = set()
+        section = ""
+        for raw in template.splitlines():
+            line = raw.partition("#")[0].strip()
+            if not line:
+                continue
+            if line.startswith("["):
+                if line not in ("[Interface]", "[Peer]") or line in sections:
+                    raise ClientManagerError("Invalid section in client profile template")
+                sections.add(line)
+                section = line
+                continue
+            key, equals, value = line.partition("=")
+            key = key.strip().lower()
+            if not section or not equals or not key or not value.strip():
+                raise ClientManagerError("Invalid field in client profile template")
+            if key in ("privatekey", "address", "publickey"):
+                token = remaining.pop((section, key), None)
+                if token is None or value.strip() != token or template.count(token) != 1:
+                    raise ClientManagerError("Invalid placeholder in client profile template")
+        if remaining:
+            raise ClientManagerError("Missing placeholders in client profile template")
+
+    def load_issue(self, name: str) -> Optional[ProfileIssue]:
+        path = self._safe_client_path(name, ".issue")
+        try:
+            with open(path, encoding="utf-8") as file:
+                return ProfileIssue(**json.load(file))
+        except FileNotFoundError:
+            return None
+
+    def list_issues(self) -> list[ProfileIssue]:
+        return [
+            issue for filename in os.listdir(self.client_dir)
+            if filename.endswith(".issue")
+            and (issue := self.load_issue(filename[:-6])) is not None
+        ]
+
+    def save_issue(self, issue: ProfileIssue) -> None:
+        path = self._safe_client_path(issue.name, ".issue")
+        self._atomic_write(path, json.dumps(asdict(issue)), durable=True)
+
+    def finish_issue(self, issue: ProfileIssue) -> None:
+        path = self._safe_client_path(issue.name, ".issue")
+        os.unlink(path)
+        self._sync_directory(os.path.dirname(path))
+
+    def save_issued_profile(
+        self, issue: ProfileIssue, client_ip: str, client_ip_v6: Optional[str], conf_text: str
+    ) -> ClientRecord:
+        try:
+            previous = self.load_client(issue.name)
+        except ClientManagerError as exc:
+            if str(exc) != CLIENT_NOT_FOUND or issue.old_public_key:
+                raise
+            previous = None
+        if previous and previous.pubkey not in (issue.old_public_key, issue.public_key):
+            raise ClientManagerError("Client public key changed during issuance")
+        record = ClientRecord(
+            name=issue.name,
+            pubkey=issue.public_key,
+            client_ip=client_ip,
+            conf_path=self._conf_path(issue.name),
+            client_ip_v6=client_ip_v6,
+            created_at=previous.created_at if previous else datetime.now(timezone.utc).isoformat(),
+            owner=previous.owner if previous else issue.actor_id,
+        )
+        self._atomic_write(record.conf_path, conf_text, durable=True)
+        self._atomic_write(self._meta_path(record.name), json.dumps(asdict(record)), durable=True)
+        return record
 
     def save_client(
         self,
@@ -305,7 +407,9 @@ class ClientManager:
     def _conf_path(self, name: str) -> str:
         return self._safe_client_path(name, ".conf")
 
-    def _atomic_write(self, path: str, data: str, mode: int = 0o600) -> None:
+    def _atomic_write(
+        self, path: str, data: str, mode: int = 0o600, *, durable: bool = False
+    ) -> None:
         self._assert_path_inside_client_dir(path)
         if os.path.exists(path) and os.path.islink(path):
             raise ClientManagerError("Refusing to overwrite symlink")
@@ -315,9 +419,22 @@ class ClientManager:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(data)
+                if durable:
+                    f.flush()
+                    os.fsync(f.fileno())
             os.chmod(tmp_path, mode)
             os.replace(tmp_path, path)
+            if durable:
+                self._sync_directory(dir_name)
         except Exception:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
             raise
+
+    @staticmethod
+    def _sync_directory(directory: str) -> None:
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)

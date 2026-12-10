@@ -10,6 +10,8 @@ from messages import (
     CLIENT_ALREADY_EXISTS,
     CLIENT_NOT_FOUND,
     INVALID_CLIENT_NAME,
+    PROFILE_PENDING,
+    PROFILE_STALE,
     ROTATE_MANUAL_REISSUE,
 )
 from service import ClientServiceError
@@ -34,6 +36,9 @@ _SAFE_CLIENT_SERVICE_MESSAGES = frozenset(
         INVALID_CLIENT_NAME,
         CLIENT_ALREADY_EXISTS,
         ACCESS_DENIED,
+        CLIENT_NOT_FOUND,
+        PROFILE_PENDING,
+        PROFILE_STALE,
         ROTATE_MANUAL_REISSUE,
     }
 )

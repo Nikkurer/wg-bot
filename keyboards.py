@@ -117,17 +117,19 @@ def main_menu(*, is_admin: bool, is_user: bool = True) -> ReplyKeyboardMarkup:
 
 
 def client_actions_keyboard(
-    pubkey: str, *, can_manage: bool, has_local_conf: bool = True
-) -> InlineKeyboardMarkup:
+    pubkey: str, *, can_manage: bool, has_local_conf: bool = True, peer_exists: bool = True
+) -> InlineKeyboardMarkup | None:
     """Inline actions for a single client row in /listclients."""
-    row = [
-        InlineKeyboardButton(
-            text="📊 Статистика",
-            callback_data=build_callback_data(CB_STATS, pubkey),
+    row = []
+    if peer_exists:
+        row.append(
+            InlineKeyboardButton(
+                text="📊 Статистика",
+                callback_data=build_callback_data(CB_STATS, pubkey),
+            )
         )
-    ]
     if can_manage:
-        if has_local_conf:
+        if has_local_conf and peer_exists:
             row.append(
                 InlineKeyboardButton(
                     text="🔄 Ротация",
@@ -140,7 +142,7 @@ def client_actions_keyboard(
                 callback_data=build_callback_data(CB_REMOVE_ASK, pubkey),
             )
         )
-    return InlineKeyboardMarkup(inline_keyboard=[row])
+    return InlineKeyboardMarkup(inline_keyboard=[row]) if row else None
 
 
 def rotate_confirm_keyboard(pubkey: str) -> InlineKeyboardMarkup:

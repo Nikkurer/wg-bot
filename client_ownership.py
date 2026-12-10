@@ -21,7 +21,7 @@ def format_owner_label(owner_id: Optional[int], um: UserManager) -> str:
 def can_view_client(actor_id: int, um: UserManager, client: Dict[str, Any]) -> bool:
     if um.is_admin(actor_id):
         return True
-    if not client.get("has_local_conf"):
+    if not client.get("storage_name"):
         return False
     return client.get("owner") == actor_id
 

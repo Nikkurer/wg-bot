@@ -18,6 +18,7 @@ services:
       network: host
     image: wg-bot:latest
     container_name: wg-bot
+    network_mode: host
     restart: unless-stopped
     env_file:
       - .env

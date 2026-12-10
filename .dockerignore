@@ -13,6 +13,11 @@ build
 wg_bot_debug.log
 users.json
 *.conf
+*.conf.template
+*.issue
+config.yaml
+state/
+wg/
 .env
 .env.*
 !.env.example

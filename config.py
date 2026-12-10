@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Optional
 
 import yaml
@@ -53,6 +54,7 @@ class BotConfig:
     client_allowed_ips: str = "0.0.0.0/0, ::/0"
     persistent_keepalive: int = 25
     status_online_threshold_sec: int = 180
+    client_profile_template: Optional[str] = None
 
     def as_dict(self) -> dict:
         """Словарь для обратной совместимости с handlers v1."""
@@ -160,6 +162,7 @@ def load_config(path: str, *, check_client_dir: bool = True) -> BotConfig:
         client_allowed_ips=str(raw.get("CLIENT_ALLOWED_IPS", "0.0.0.0/0, ::/0")),
         persistent_keepalive=int(raw.get("PERSISTENT_KEEPALIVE", 25)),
         status_online_threshold_sec=int(raw.get("STATUS_ONLINE_THRESHOLD_SEC", 180)),
+        client_profile_template=_load_profile_template(path, raw.get("CLIENT_PROFILE_TEMPLATE")),
     )
 
     for cfg_field, env_name in ENV_OVERRIDES.items():
@@ -181,3 +184,14 @@ def _optional_str(value) -> Optional[str]:
         return None
     s = str(value).strip()
     return s or None
+
+
+def _load_profile_template(config_path: str, value) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError("CLIENT_PROFILE_TEMPLATE must be a file path")
+    try:
+        return (Path(config_path).parent / value).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ConfigError("Could not read CLIENT_PROFILE_TEMPLATE") from exc

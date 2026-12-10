@@ -1,6 +1,6 @@
-import json
 import os
 import tempfile
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -10,7 +10,7 @@ from messages import INVALID_CLIENT_NAME
 from config import BotConfig
 from service import ClientService, ClientServiceError
 from users import UserManager
-from wg_admin_client import PeerInfo, WgAdminClient, WgAdminError
+from wg_admin_client import InterfaceStatus, PeerInfo, WgAdminClient, WgAdminError
 
 
 @pytest.fixture
@@ -36,7 +36,27 @@ def client_manager(bot_config):
 @pytest.fixture
 def wg_admin():
     mock = AsyncMock(spec=WgAdminClient)
+    mock.interface_status.return_value = InterfaceStatus("wg0", "LIVE_SERVER_KEY", "UP")
     mock.list_peers.return_value = []
+
+    async def add_peer(*, public_key, description, **kwargs):
+        mock.list_peers.return_value.append(PeerInfo(public_key, ["10.66.66.2/32"], description))
+
+    async def update_peer(*, public_key, allowed_ips):
+        peers = mock.list_peers.return_value
+        for index, peer in enumerate(peers):
+            if peer.public_key == public_key:
+                peers[index] = replace(peer, allowed_ips=allowed_ips)
+
+    async def rotate_peer(old_public_key, new_public_key):
+        peers = mock.list_peers.return_value
+        for index, peer in enumerate(peers):
+            if peer.public_key == old_public_key:
+                peers[index] = replace(peer, public_key=new_public_key)
+
+    mock.add_peer.side_effect = add_peer
+    mock.update_peer.side_effect = update_peer
+    mock.rotate_peer.side_effect = rotate_peer
     return mock
 
 
@@ -68,13 +88,6 @@ def um(temp_user_file):
 class TestClientService:
     @pytest.mark.asyncio
     async def test_create_client(self, service, wg_admin):
-        wg_admin.list_peers.return_value = [
-            PeerInfo(
-                public_key="pub",
-                allowed_ips=["10.66.66.2/32"],
-                description="alice",
-            )
-        ]
         with patch.object(
             service.clients, "generate_keypair", return_value=("priv", "pub")
         ):
@@ -91,21 +104,21 @@ class TestClientService:
         assert result.record.client_ip_v6 == "fd66:66::2/128"
         assert result.record.owner == ACTOR_ID
         assert "PrivateKey = priv" in result.conf_text
+        assert "PublicKey = LIVE_SERVER_KEY" in result.conf_text
         assert service.clients.name_exists("alice")
 
     @pytest.mark.asyncio
-    async def test_create_rollback_on_save_failure(self, service, wg_admin):
-        wg_admin.list_peers.return_value = [
-            PeerInfo(public_key="pub", allowed_ips=["10.66.66.2/32"], description="bob")
-        ]
-        with patch.object(
-            service.clients, "generate_keypair", return_value=("priv", "pub")
-        ), patch.object(
-            service.clients, "save_client", side_effect=OSError("disk full")
-        ):
-            with pytest.raises(ClientServiceError, match="Failed to save"):
-                await service.create_client("bob", actor_id=ACTOR_ID)
-        wg_admin.remove_peer.assert_awaited_once_with("pub")
+    async def test_create_resumes_after_save_failure(self, service, wg_admin):
+        with patch.object(service.clients, "generate_keypair", return_value=("priv", "pub")) as keygen:
+            with patch.object(service.clients, "save_issued_profile", side_effect=OSError("disk full")):
+                with pytest.raises(ClientServiceError, match="Failed to issue"):
+                    await service.create_client("bob", actor_id=ACTOR_ID)
+            restarted = ClientService(service.cfg, wg_admin, client_manager=service.clients)
+            result = await restarted.create_client("bob", actor_id=ACTOR_ID)
+        keygen.assert_called_once()
+        wg_admin.add_peer.assert_awaited_once()
+        wg_admin.remove_peer.assert_not_awaited()
+        assert result.record.pubkey == "pub"
 
     @pytest.mark.asyncio
     async def test_delete_client_rejects_invalid_name(self, service, um):
@@ -129,7 +142,8 @@ class TestClientService:
         with patch.object(
             service.clients, "generate_keypair", return_value=("priv", "pub")
         ):
-            await service.create_client("carol", actor_id=1)
+            result = await service.create_client("carol", actor_id=1)
+        await service.deliver_profile(result, send_document=AsyncMock(), send_qr=AsyncMock())
         items = await service.list_clients_merged()
         await service.delete_client(items[0], actor_id=1, um=um)
         wg_admin.remove_peer.assert_awaited_with("pub")
@@ -156,7 +170,8 @@ class TestClientService:
         with patch.object(
             service.clients, "generate_keypair", side_effect=[("priv1", "pub1"), ("priv2", "pub2")]
         ):
-            await service.create_client("dave", actor_id=1)
+            created = await service.create_client("dave", actor_id=1)
+        await service.deliver_profile(created, send_document=AsyncMock(), send_qr=AsyncMock())
         wg_admin.rotate_peer.reset_mock()
         with patch.object(
             service.clients, "generate_keypair", return_value=("priv2", "pub2")
@@ -183,25 +198,16 @@ class TestClientService:
 
     @pytest.mark.asyncio
     async def test_list_clients_merged_local_has_storage_name(self, service, wg_admin):
-        wg_admin.list_peers.side_effect = [
-            [PeerInfo(public_key="pub", allowed_ips=["10.66.66.10/32"], description="eve")],
-            [
-                PeerInfo(
-                    public_key="pub",
-                    allowed_ips=["10.66.66.10/32"],
-                    description="eve",
-                    transfer_rx=100,
-                )
-            ],
+        service.clients.save_client("eve", "pub", "10.66.66.10/32", "conf", owner=ACTOR_ID)
+        wg_admin.list_peers.return_value = [
+            PeerInfo("pub", ["10.66.66.10/32"], description="renamed", transfer_rx=100),
+            PeerInfo("other", ["10.66.66.99/32"], description="renamed", transfer_rx=200),
         ]
-        with patch.object(
-            service.clients, "generate_keypair", return_value=("priv", "pub")
-        ):
-            await service.create_client("eve", actor_id=ACTOR_ID)
         items = await service.list_clients_merged()
-        assert len(items) == 1
-        assert items[0]["name"] == "eve"
-        assert items[0]["display_name"] == "eve"
+        assert len(items) == 2
+        assert items[0]["display_name"] == "renamed"
+        assert items[1]["owner"] is None
+        assert items[1]["transfer_rx"] == 200
         assert items[0]["storage_name"] == "eve"
         assert items[0]["owner"] == ACTOR_ID
         assert items[0]["transfer_rx"] == 100
@@ -212,5 +218,36 @@ class TestClientService:
         with patch.object(
             service.clients, "generate_keypair", return_value=("priv", "pub")
         ):
-            with pytest.raises(ClientServiceError, match="Failed to add peer"):
+            with pytest.raises(ClientServiceError, match="Failed to issue"):
                 await service.create_client("fail", actor_id=ACTOR_ID)
+
+    async def test_deleted_or_rotated_peer_does_not_inherit_owner(self, service, wg_admin):
+        service.clients.save_client("eve", "old", "10.66.66.10/32", "conf", owner=ACTOR_ID)
+        wg_admin.list_peers.return_value = [PeerInfo("new", ["10.66.66.10/32"], "eve")]
+        stale, replacement = await service.list_clients_merged()
+        assert stale["pubkey"] == "old"
+        assert stale["profile_status"] == "peer_missing"
+        assert stale["owner"] == ACTOR_ID
+        assert replacement["pubkey"] == "new"
+        assert replacement["owner"] is None
+
+    async def test_rotation_resumes_qr_after_telegram_failure(self, service, wg_admin, um):
+        service.clients.save_client("dave", "old", "10.66.66.3/32", "conf", owner=1)
+        wg_admin.list_peers.return_value = [PeerInfo("old", ["10.66.66.4/32"], "dave")]
+        send_document = AsyncMock()
+        with patch.object(service.clients, "generate_keypair", return_value=("priv", "new")) as keygen:
+            first = await service.rotate_client_by_pubkey("old", actor_id=1, um=um)
+            with pytest.raises(TimeoutError):
+                await service.deliver_profile(first, send_document=send_document,
+                                              send_qr=AsyncMock(side_effect=TimeoutError))
+            restarted = ClientService(service.cfg, wg_admin, client_manager=service.clients)
+            retry = await restarted.rotate_client_by_pubkey("old", actor_id=1, um=um)
+            qr = AsyncMock()
+            await restarted.deliver_profile(retry, send_document=send_document, send_qr=qr)
+        keygen.assert_called_once()
+        wg_admin.rotate_peer.assert_awaited_once()
+        send_document.assert_awaited_once()
+        qr.assert_awaited_once()
+        assert "Address = 10.66.66.4/32" in retry.conf_text
+        assert first.conf_text == retry.conf_text
+        assert service.clients.load_issue("dave") is None

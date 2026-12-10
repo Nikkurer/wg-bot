@@ -39,6 +39,8 @@ state/
 wg_bot_debug.log
 users.json
 *.conf
+*.conf.template
+*.issue
 *.png
 *.json.bak
 wg/

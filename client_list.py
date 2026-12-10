@@ -33,10 +33,8 @@ def client_by_pubkey(clients: List[dict], pubkey: str) -> Optional[dict]:
 
 
 def client_by_name(clients: List[dict], name: str) -> Optional[dict]:
-    for c in clients:
-        if c.get("display_name", c["name"]) == name:
-            return c
-        storage = c.get("storage_name")
-        if storage and storage == name:
-            return c
-    return None
+    matches = [
+        client for client in clients
+        if name in (client.get("display_name", client["name"]), client.get("storage_name"))
+    ]
+    return matches[0] if len(matches) == 1 else None

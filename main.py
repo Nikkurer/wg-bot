@@ -22,7 +22,6 @@ from aiogram.types import (
     BotCommandScopeDefault,
     BufferedInputFile,
     CallbackQuery,
-    FSInputFile,
     Message,
     ReplyKeyboardRemove,
 )
@@ -94,7 +93,7 @@ from operator_add import (
     format_person_name,
     pending_profile_from_fsm,
 )
-from service import ClientService, ClientServiceError
+from service import ClientService, ClientServiceError, CreateClientResult
 from states import AddClientStates, AddUserStates
 from status_format import format_status_error, format_status_message
 from users import UserManager
@@ -253,23 +252,26 @@ def mask_secret(s, keep=4):
     return s[:keep] + "..." + s[-keep:]
 
 
-async def send_client_conf_and_qr(
-    message: Message, name: str, conf_path: str, conf_text: str, client_ip: str
-):
-    """Отправляет .conf и QR-код клиента."""
-    await message.answer_document(
-        document=FSInputFile(conf_path, filename=f"{name}.conf"),
-        caption=f"Client '{name}' created with IP {client_ip}",
-    )
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_Q)
-    qr.add_data(conf_text)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="black", back_color="white")
-    bio = io.BytesIO()
-    img.save(bio, "PNG")
-    bio.seek(0)
-    photo_file = BufferedInputFile(bio.getvalue(), filename=f"{name}.png")
-    await message.answer_photo(photo=photo_file, caption=f"QR для клиента '{name}'")
+async def send_client_profile(message: Message, service: ClientService, result: CreateClientResult):
+    async def send_document(profile: CreateClientResult):
+        name = profile.record.name
+        await message.answer_document(
+            document=BufferedInputFile(profile.conf_text.encode(), filename=f"{name}.conf"),
+            caption=f"Профиль '{name}' — {profile.record.client_ip}",
+        )
+
+    async def send_qr(profile: CreateClientResult):
+        name = profile.record.name
+        qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr.add_data(profile.conf_text)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+        bio = io.BytesIO()
+        img.save(bio, "PNG")
+        photo_file = BufferedInputFile(bio.getvalue(), filename=f"{name}.png")
+        await message.answer_photo(photo=photo_file, caption=f"QR для клиента '{name}'")
+
+    await service.deliver_profile(result, send_document=send_document, send_qr=send_qr)
 
 
 async def create_and_send_client(
@@ -278,19 +280,37 @@ async def create_and_send_client(
     """Создаёт клиента и отправляет .conf + QR."""
     try:
         res = await service.create_client(name, actor_id=actor_id)
-        await send_client_conf_and_qr(
-            message,
-            name,
-            res.record.conf_path,
-            res.conf_text,
-            res.record.client_ip,
-        )
+        await send_client_profile(message, service, res)
     except ClientServiceError as e:
         infoLog.error("ClientServiceError: %s", e)
         await message.answer(user_facing_error(e))
+    except ClientManagerError as e:
+        await message.answer(user_facing_error(e))
     except Exception:
-        infoLog.error("Unexpected error: %s", traceback.format_exc())
-        await message.answer(GENERIC_ERROR)
+        infoLog.exception("Profile delivery failed")
+        await message.answer(f"Выдача не завершилась. Повторите /resumeprofile {name}")
+
+
+async def cmd_resumeprofile(
+    message: Message, command: CommandObject, service: ClientService, um: UserManager
+):
+    actor_id = message.from_user.id
+    if not um.is_user(actor_id):
+        await message.answer("Access denied.")
+        return
+    name = (command.args or "").strip()
+    if not name:
+        await message.answer("Использование: /resumeprofile <имя>")
+        return
+    try:
+        result = await service.resume_profile(name, actor_id=actor_id, um=um)
+        await send_client_profile(message, service, result)
+    except (ClientServiceError, ClientManagerError) as exc:
+        infoLog.error("Profile resume failed: %s", exc)
+        await message.answer(user_facing_error(exc))
+    except Exception:
+        infoLog.exception("Profile delivery failed")
+        await message.answer(f"Выдача не завершилась. Повторите /resumeprofile {name}")
 
 
 async def prompt_add_client(message: Message, state: FSMContext):
@@ -415,7 +435,14 @@ def format_client_card(c: dict, *, owner_label: str | None = None) -> str:
     ip_display = c["ip"]
     if c.get("ip_v6"):
         ip_display = f"{c['ip']}, {c['ip_v6']}"
-    local_mark = "" if c.get("has_local_conf") else " ⚠️ no local conf"
+    local_mark = {
+        "peer_missing": " ⚠️ Профиль устарел: ключ отсутствует на сервере",
+        "addresses_changed": " ⚠️ Профиль устарел: адреса изменились",
+        "file_missing": " ⚠️ Локальный файл профиля отсутствует",
+        "unavailable": " ⚠️ Локального профиля нет",
+    }.get(c.get("profile_status"), "")
+    if c.get("issuance_pending"):
+        local_mark += " ⚠️ Выдача профиля не завершена"
     text = (
         f"• {label} — {ip_display} "
         f"(pubkey: {c['pubkey'][:8]}...){local_mark}\n"
@@ -430,9 +457,10 @@ async def send_clients_page(
     service: ClientService,
     um: UserManager,
     page: int = 0,
+    *,
+    actor_id: int,
 ):
     """Отправляет страницу списка клиентов с пагинацией."""
-    actor_id = message.from_user.id
     all_clients = await sorted_clients(service)
     clients = filter_clients_for_actor(all_clients, actor_id, um)
     if not clients:
@@ -445,12 +473,16 @@ async def send_clients_page(
 
     for c in page_clients:
         owner_label = format_owner_label(c.get("owner"), um) if show_owner else None
+        can_manage = (
+            can_manage_client(actor_id, um, c) and not c.get("issuance_pending")
+        )
         await message.answer(
             format_client_card(c, owner_label=owner_label),
             reply_markup=client_actions_keyboard(
                 c["pubkey"],
-                can_manage=can_manage_client(actor_id, um, c),
-                has_local_conf=c.get("has_local_conf", True),
+                can_manage=can_manage,
+                has_local_conf=c["has_local_conf"],
+                peer_exists=c["peer_exists"],
             ),
         )
 
@@ -475,6 +507,9 @@ async def prompt_rotate(
         await message.answer("Access denied.")
         return
     name = client.get("display_name", client["name"])
+    if not client["peer_exists"]:
+        await message.answer("Профиль устарел: ключ отсутствует на сервере.")
+        return
     if not client.get("has_local_conf") or not client.get("storage_name"):
         await message.answer(
             f"⚠️ У клиента '{name}' нет локального conf — ротация недоступна."
@@ -501,9 +536,11 @@ async def prompt_remove(
     name = client.get("display_name", client["name"])
     files_note = (
         "Peer будет снят с сервера, локальные файлы удалены."
-        if client.get("has_local_conf")
+        if client["storage_name"]
         else "Peer будет снят с сервера (локальных файлов нет)."
     )
+    if not client["peer_exists"]:
+        files_note = "Будут удалены локальные файлы устаревшего профиля."
     await message.answer(
         f"⚠️ Удалить клиента '{name}'?\n\n{files_note}",
         reply_markup=remove_confirm_keyboard(pubkey),
@@ -521,7 +558,7 @@ async def prompt_rotate_by_name(
     clients = filter_clients_for_actor(await sorted_clients(service), actor_id, um)
     client = client_by_name(clients, name)
     if client is None:
-        await message.answer(f"Client '{name}' not found.")
+        await message.answer("Имя отсутствует или неоднозначно. Выберите клиента в списке.")
         return
     await prompt_rotate(message, service, client["pubkey"], um, actor_id=actor_id)
 
@@ -537,7 +574,7 @@ async def prompt_remove_by_name(
     clients = filter_clients_for_actor(await sorted_clients(service), actor_id, um)
     client = client_by_name(clients, name)
     if client is None:
-        await message.answer(f"Client '{name}' not found.")
+        await message.answer("Имя отсутствует или неоднозначно. Выберите клиента в списке.")
         return
     await prompt_remove(message, service, client["pubkey"], um, actor_id=actor_id)
 
@@ -601,6 +638,7 @@ async def cmd_help(message: Message, um: UserManager):
             "",
             "Slash-команды (fallback):",
             "  /addclient <name> — создать клиента",
+            "  /resumeprofile <name> — завершить выдачу профиля",
             "  /removeclient <name> — удалить клиента",
             "  /rotateclient <name> — ротация ключей",
             "  /adduser <id> <admin|user> — добавить оператора (admin — только superadmin)",
@@ -613,6 +651,7 @@ async def cmd_help(message: Message, um: UserManager):
             "",
             "Slash-команды (fallback):",
             "  /addclient <name> — создать клиента",
+            "  /resumeprofile <name> — завершить выдачу профиля",
             "  /removeclient <name> — удалить своего клиента",
             "  /rotateclient <name> — ротация ключей своего клиента",
         ]
@@ -767,7 +806,7 @@ async def cmd_listclients(message: Message, service: ClientService, um: UserMana
         await message.answer("Access denied.")
         return
     try:
-        await send_clients_page(message, service, um, page=0)
+        await send_clients_page(message, service, um, actor_id=message.from_user.id)
     except ClientServiceError as e:
         infoLog.error("List clients failed: %s", e)
         await message.answer(user_facing_error(e))
@@ -782,7 +821,9 @@ async def cb_clients_page(
         return
     page = parse_callback_index(callback.data, CB_CLIENTS_PAGE)
     try:
-        await send_clients_page(callback.message, service, um, page=page)
+        await send_clients_page(
+            callback.message, service, um, page=page, actor_id=callback.from_user.id
+        )
         await callback.answer()
     except ClientServiceError as e:
         infoLog.error("Clients page failed: %s", e)
@@ -848,38 +889,24 @@ async def cb_rotate(callback: CallbackQuery, service: ClientService, um: UserMan
         return
 
     pubkey = parse_callback_suffix(callback.data, CB_ROTATE_CONFIRM)
-    client = await find_client_by_pubkey(service, pubkey)
-    if not client:
-        await callback.answer("Client not found.", show_alert=True)
-        return
-    if not can_manage_client(actor_id, um, client):
-        await callback.answer("Access denied.", show_alert=True)
-        return
-    name = client.get("display_name", client["name"])
-    if not client.get("has_local_conf") or not client.get("storage_name"):
-        await callback.answer(
-            "Нет локального conf — ротация недоступна.", show_alert=True
-        )
-        return
     try:
-        res = await service.rotate_client(
-            client["storage_name"], actor_id=actor_id, um=um
+        res = await service.rotate_client_by_pubkey(pubkey, actor_id=actor_id, um=um)
+        await send_client_profile(callback.message, service, res)
+    except (ClientManagerError, ClientServiceError) as exc:
+        infoLog.error("Rotate failed: %s", exc)
+        await callback.answer(user_facing_error(exc), show_alert=True)
+    except Exception:
+        infoLog.exception("Rotate delivery failed")
+        await callback.answer(
+            "Не удалось закончить выдачу. Нажмите «Подтвердить» ещё раз.",
+            show_alert=True,
         )
-        await callback.message.edit_text(
-            f"✅ Ключи клиента '{name}' обновлены.\n"
-            "⚠️ Старый .conf недействителен — используйте новый файл и QR ниже."
-        )
-        await send_client_conf_and_qr(
-            callback.message,
-            name,
-            res.record.conf_path,
-            res.conf_text,
-            res.record.client_ip,
-        )
+    else:
         await callback.answer()
-    except ClientServiceError as e:
-        infoLog.error("Rotate failed for %s: %s", name, e)
-        await callback.answer(user_facing_error(e), show_alert=True)
+        await callback.message.edit_text(
+            f"✅ Ключи клиента '{res.record.name}' обновлены.\n"
+            "Используйте новый .conf или QR-код."
+        )
 
 
 async def cb_remove(callback: CallbackQuery, service: ClientService, um: UserManager):
@@ -1441,6 +1468,7 @@ async def main():
         Command("status"),
     )
     dp.message.register(partial(cmd_addclient, service=service, um=um), Command("addclient"))
+    dp.message.register(partial(cmd_resumeprofile, service=service, um=um), Command("resumeprofile"))
     dp.message.register(
         partial(cmd_removeclient, service=service, um=um), Command("removeclient")
     )
