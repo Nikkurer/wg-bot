@@ -43,18 +43,14 @@ docker compose up -d --build
 ## Структура
 
 
-| Модуль               | Назначение                         |
-| -------------------- | ---------------------------------- |
-| `wg_bot/app.py`            | Telegram (aiogram), handlers       |
-| `wg_bot/telegram/keyboards.py`       | Reply-меню и inline-кнопки         |
-| `wg_bot/peers/listing.py`     | Пагинация и lookup клиентов по pubkey |
-| `states.py`          | FSM-состояния диалогов             |
-| `wg_bot/config.py`          | Загрузка конфигурации              |
-| `wg_bot/wg_admin_client.py` | HTTP-клиент wg-admin (Unix socket) |
-| `wg_bot/peers/profiles.py`  | Keygen, IP, client `.conf`, файлы  |
-| `wg_bot/peers/service.py`         | Orchestration create/delete/rotate |
-| `wg_bot/users.py`           | RBAC операторов                    |
-
+| Модуль | Назначение |
+| --- | --- |
+| `wg_bot/app.py` | Конфигурация, регистрация команд и запуск polling |
+| `wg_bot/telegram/handlers/` | Меню, пиры, операторы и статус VPN |
+| `wg_bot/telegram/delivery.py` | Отправка профиля и QR-кода |
+| `wg_bot/peers/` | Синхронизация пиров, профили, владельцы и списки |
+| `wg_bot/wg_admin_client.py` | HTTP-клиент wg-admin через Unix-сокет |
+| `wg_bot/users.py` | Роли и хранение операторов |
 
 ## Интерфейс (кнопки)
 
