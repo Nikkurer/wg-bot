@@ -261,3 +261,12 @@ Docker предпочтителен для production: изолированны�
 - `/ippool` показывает пул, адреса интерфейса и занятые адреса пиров.
 - `/interface up|down|reload|restart` и `/interface restore [имя бэкапа]` требуют подтверждения. Без имени API выбирает последний бэкап.
 - Для AmneziaWG установите `WG_BACKEND: amneziawg-docker` в `config.yaml`. Команда `/interface import` доступна на WireGuard.
+
+## История трафика из wg-mon
+
+Чтобы включить отчёты, добавьте в переменные окружения контейнера
+`WG_MON_SOCKET=/run/wg-mon/wg-mon.sock`. В Compose добавьте в `volumes`
+`/run/wg-mon:/run/wg-mon:ro` и в `group_add` числовой GID группы `wg-mon`
+(`getent group wg-mon`). Пересоздайте контейнер. В карточке «Статистика»
+появится выбор текстового отчёта или графика за 24 часа, 7 дней, 30 дней и
+за всё время учёта. Доступ к истории определяется правами на карточку пира.

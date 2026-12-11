@@ -342,7 +342,10 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
     try:
         pubkey = parse_callback_suffix(callback.data, CB_STATS)
         pubkey, _, period = pubkey.partition(":")
-        if period and (period not in PERIOD_LABELS or not service.cfg.wg_mon_socket):
+        period, _, mode = period.partition(":")
+        if (mode and mode != "text") or (
+            period and (period not in PERIOD_LABELS or not service.cfg.wg_mon_socket)
+        ):
             await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
             return
         client = await find_client_by_pubkey(service, pubkey)
@@ -354,7 +357,10 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
             return
         if period:
             await callback.answer()
-            await send_traffic_report(callback.message, service.cfg.wg_mon_socket, pubkey, period)
+            await send_traffic_report(
+                callback.message, service.cfg.wg_mon_socket, pubkey, period,
+                text_only=mode == "text",
+            )
             return
         name = client.get("display_name", client["name"])
         ip_display = client["ip"]
@@ -365,16 +371,24 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
             f"Endpoint: {client['endpoint'] or '—'}\n"
             f"IP: {ip_display}\n"
             f"Handshake: {format_handshake(client['latest_handshake'])}\n"
-            f"RX: {format_bytes(client['transfer_rx'])}\n"
-            f"TX: {format_bytes(client['transfer_tx'])}\n"
+            f"RX (текущий счётчик): {format_bytes(client['transfer_rx'])}\n"
+            f"TX (текущий счётчик): {format_bytes(client['transfer_tx'])}\n"
         )
         keyboard = None
         if service.cfg.wg_mon_socket:
-            buttons = [
-                InlineKeyboardButton(text=label, callback_data=build_callback_data(CB_STATS, pubkey, window))
+            rows = [
+                [
+                    InlineKeyboardButton(
+                        text=f"{label} · текст",
+                        callback_data=build_callback_data(CB_STATS, pubkey, window, "text"),
+                    ),
+                    InlineKeyboardButton(
+                        text="График", callback_data=build_callback_data(CB_STATS, pubkey, window),
+                    ),
+                ]
                 for window, label in PERIOD_LABELS.items()
             ]
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[buttons[:2], buttons[2:]])
+            keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
         if keyboard:
             await callback.message.answer(text, reply_markup=keyboard)
         else:
@@ -388,7 +402,7 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
         await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
 
 
-async def send_traffic_report(message, socket_path, pubkey, period):
+async def send_traffic_report(message, socket_path, pubkey, period, *, text_only=False):
     try:
         report = await fetch_traffic(socket_path, pubkey, period)
     except (httpx.HTTPError, ValueError):
@@ -413,6 +427,9 @@ async def send_traffic_report(message, socket_path, pubkey, period):
     )
     if report["uncertain_intervals"]:
         caption += "\nТрафик с неизвестным временем внутри пропуска может входить в итог."
+    if text_only or not report["series"]:
+        await message.answer(caption)
+        return
     chart = await asyncio.to_thread(traffic_chart, report["series"], format_bytes)
     await message.answer_photo(BufferedInputFile(chart, filename="traffic.png"), caption=caption)
 
