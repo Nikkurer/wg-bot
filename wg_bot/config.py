@@ -85,7 +85,17 @@ class BotConfig:
         return self.server_endpoint or self.server_ip or ""
 
     def client_endpoint(self) -> str:
-        """Полный Endpoint для client .conf: host:port."""
+        """Endpoint, который попадёт в клиентский профиль."""
+        if self.client_profile_template is not None:
+            section = ""
+            for raw in self.client_profile_template.splitlines():
+                line = raw.partition("#")[0].strip()
+                if line.startswith("["):
+                    section = line
+                key, separator, value = line.partition("=")
+                if section == "[Peer]" and separator and key.strip().lower() == "endpoint":
+                    return value.strip()
+            return ""
         host = self.endpoint_host()
         if not host:
             return ""
