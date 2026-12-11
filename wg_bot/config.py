@@ -56,6 +56,7 @@ class BotConfig:
     status_online_threshold_sec: int = 180
     client_profile_template: Optional[str] = None
     wg_backend: str = "wireguard"
+    wg_mon_socket: Optional[str] = None
 
     def as_dict(self) -> dict:
         """Словарь для обратной совместимости с handlers v1."""
@@ -178,6 +179,7 @@ def load_config(path: str, *, check_client_dir: bool = True) -> BotConfig:
         status_online_threshold_sec=int(raw.get("STATUS_ONLINE_THRESHOLD_SEC", 180)),
         client_profile_template=_load_profile_template(path, raw.get("CLIENT_PROFILE_TEMPLATE")),
         wg_backend=backend,
+        wg_mon_socket=os.environ.get("WG_MON_SOCKET") or _optional_str(raw.get("WG_MON_SOCKET")),
     )
 
     for cfg_field, env_name in ENV_OVERRIDES.items():

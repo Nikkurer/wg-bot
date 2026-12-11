@@ -1,15 +1,20 @@
 """Telegram commands and dialogs for managing peers."""
 
+import asyncio
 import datetime
 import logging
 import traceback
 from collections.abc import Awaitable, Callable
 from typing import Optional
 
+import httpx
 from aiogram.filters import CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
     Message,
 )
 
@@ -48,12 +53,14 @@ from wg_bot.telegram.keyboards import (
     add_client_cancel_keyboard,
     client_actions_keyboard,
     clients_pagination_keyboard,
+    build_callback_data,
     parse_callback_index,
     parse_callback_suffix,
     remove_confirm_keyboard,
     rotate_confirm_keyboard,
 )
 from wg_bot.telegram.states import AddClientStates
+from wg_bot.traffic import PERIOD_LABELS, fetch_traffic, traffic_chart
 from wg_bot.users import UserManager
 
 infoLog = logging.getLogger("wg_bot_info")
@@ -334,12 +341,20 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
 
     try:
         pubkey = parse_callback_suffix(callback.data, CB_STATS)
+        pubkey, _, period = pubkey.partition(":")
+        if period and (period not in PERIOD_LABELS or not service.cfg.wg_mon_socket):
+            await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
+            return
         client = await find_client_by_pubkey(service, pubkey)
         if not client:
             await callback.answer("Client not found.", show_alert=True)
             return
         if not can_view_client(callback.from_user.id, um, client):
             await callback.answer("Access denied.", show_alert=True)
+            return
+        if period:
+            await callback.answer()
+            await send_traffic_report(callback.message, service.cfg.wg_mon_socket, pubkey, period)
             return
         name = client.get("display_name", client["name"])
         ip_display = client["ip"]
@@ -353,7 +368,17 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
             f"RX: {format_bytes(client['transfer_rx'])}\n"
             f"TX: {format_bytes(client['transfer_tx'])}\n"
         )
-        await callback.message.answer(text)
+        keyboard = None
+        if service.cfg.wg_mon_socket:
+            buttons = [
+                InlineKeyboardButton(text=label, callback_data=build_callback_data(CB_STATS, pubkey, window))
+                for window, label in PERIOD_LABELS.items()
+            ]
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[buttons[:2], buttons[2:]])
+        if keyboard:
+            await callback.message.answer(text, reply_markup=keyboard)
+        else:
+            await callback.message.answer(text)
         await callback.answer()
     except ClientServiceError as e:
         infoLog.error("Stats failed: %s", e)
@@ -361,6 +386,35 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
     except Exception:
         infoLog.error("Stats failed: %s", traceback.format_exc())
         await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
+
+
+async def send_traffic_report(message, socket_path, pubkey, period):
+    try:
+        report = await fetch_traffic(socket_path, pubkey, period)
+    except (httpx.HTTPError, ValueError):
+        await message.answer("История трафика временно недоступна.")
+        return
+    if report is None:
+        await message.answer("Первый замер для этого клиента ещё не получен.")
+        return
+    started = datetime.datetime.fromtimestamp(
+        report["accounting_started_at"], datetime.timezone.utc,
+    ).strftime("%Y-%m-%d %H:%M UTC")
+    end = datetime.datetime.fromtimestamp(
+        report["end"], datetime.timezone.utc,
+    ).strftime("%Y-%m-%d %H:%M UTC")
+    totals = report["totals"]
+    coverage = "Полный период" if report["complete"] else "Неполный период, показан учтённый трафик"
+    caption = (
+        f"Трафик за период «{PERIOD_LABELS[period]}»\n"
+        f"RX (от клиента) — {format_bytes(totals['rx'])}\n"
+        f"TX (к клиенту) — {format_bytes(totals['tx'])}\n"
+        f"Начало учёта — {started}\nДо {end}\n{coverage}"
+    )
+    if report["uncertain_intervals"]:
+        caption += "\nТрафик с неизвестным временем внутри пропуска может входить в итог."
+    chart = await asyncio.to_thread(traffic_chart, report["series"], format_bytes)
+    await message.answer_photo(BufferedInputFile(chart, filename="traffic.png"), caption=caption)
 
 
 async def cmd_addclient(
