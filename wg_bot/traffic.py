@@ -10,12 +10,28 @@ from PIL import Image, ImageDraw
 PERIOD_LABELS = {"24h": "24 часа", "7d": "7 дней", "30d": "30 дней", "all": "Всё время"}
 
 
-async def fetch_traffic(socket_path, public_key, period):
+DETAIL_VIEWS = {
+    "all": [("30d", "hour", "30 дней · подробнее")],
+    "30d": [("7d", "hour", "7 дней · по часам")],
+    "7d": [("24h", "10min", "24 часа · по 10 мин")],
+    "24h": [("24h", "10min", "24 часа · по 10 мин"), ("1h", "minute", "1 час · по минутам")],
+}
+DETAIL_BUCKETS = {
+    (period, bucket) for views in DETAIL_VIEWS.values() for period, bucket, _ in views
+}
+REPORT_LABELS = {**PERIOD_LABELS, "1h": "1 час"}
+CHART_MAX_BARS = 240
+
+
+async def fetch_traffic(socket_path, public_key, period, *, bucket=None):
+    params = {"public_key": public_key, "period": period}
+    if bucket:
+        params["bucket"] = bucket
     async with httpx.AsyncClient(
         transport=httpx.AsyncHTTPTransport(uds=socket_path), timeout=5,
     ) as client:
         response = await client.get(
-            "http://wg-mon/v1/traffic", params={"public_key": public_key, "period": period},
+            "http://wg-mon/v1/traffic", params=params,
         )
     if response.status_code == 404:
         return None
@@ -32,7 +48,7 @@ def traffic_chart(series, format_bytes):
     draw.text((430, 18), "Gray background: incomplete interval", fill="#505963")
     left, top, right, bottom = 100, 48, 875, 280
     # Bound the number of bars for an all-time report spanning years.
-    step = max(1, math.ceil(len(series) / 240))
+    step = max(1, math.ceil(len(series) / CHART_MAX_BARS))
     groups = [series[index:index + step] for index in range(0, len(series), step)]
     bars = [
         (

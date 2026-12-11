@@ -60,7 +60,15 @@ from wg_bot.telegram.keyboards import (
     rotate_confirm_keyboard,
 )
 from wg_bot.telegram.states import AddClientStates
-from wg_bot.traffic import PERIOD_LABELS, fetch_traffic, traffic_chart
+from wg_bot.traffic import (
+    CHART_MAX_BARS,
+    DETAIL_BUCKETS,
+    DETAIL_VIEWS,
+    PERIOD_LABELS,
+    REPORT_LABELS,
+    fetch_traffic,
+    traffic_chart,
+)
 from wg_bot.users import UserManager
 
 infoLog = logging.getLogger("wg_bot_info")
@@ -343,8 +351,10 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
         pubkey = parse_callback_suffix(callback.data, CB_STATS)
         pubkey, _, period = pubkey.partition(":")
         period, _, mode = period.partition(":")
-        if (mode and mode != "text") or (
-            period and (period not in PERIOD_LABELS or not service.cfg.wg_mon_socket)
+        bucket = mode if (period, mode) in DETAIL_BUCKETS else None
+        regular_report = period in PERIOD_LABELS and mode in ("", "text")
+        if (period or mode) and (
+            not service.cfg.wg_mon_socket or not (regular_report or bucket)
         ):
             await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
             return
@@ -359,7 +369,7 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
             await callback.answer()
             await send_traffic_report(
                 callback.message, service.cfg.wg_mon_socket, pubkey, period,
-                text_only=mode == "text",
+                text_only=mode == "text", bucket=bucket,
             )
             return
         name = client.get("display_name", client["name"])
@@ -402,9 +412,17 @@ async def cb_stats(callback: CallbackQuery, service: ClientService, um: UserMana
         await callback.answer(GENERIC_CALLBACK_ALERT, show_alert=True)
 
 
-async def send_traffic_report(message, socket_path, pubkey, period, *, text_only=False):
+async def send_traffic_report(message, socket_path, pubkey, period, *, text_only=False, bucket=None):
     try:
-        report = await fetch_traffic(socket_path, pubkey, period)
+        report = await fetch_traffic(
+            socket_path, pubkey, period, **({"bucket": bucket} if bucket else {}),
+        )
+    except httpx.HTTPStatusError as exc:
+        if bucket and exc.response.status_code == 400:
+            await message.answer("Такая детализация недоступна. Выберите другой интервал.")
+        else:
+            await message.answer("История трафика временно недоступна.")
+        return
     except (httpx.HTTPError, ValueError):
         await message.answer("История трафика временно недоступна.")
         return
@@ -420,7 +438,7 @@ async def send_traffic_report(message, socket_path, pubkey, period, *, text_only
     totals = report["totals"]
     coverage = "Полный период" if report["complete"] else "Неполный период, показан учтённый трафик"
     caption = (
-        f"Трафик за период «{PERIOD_LABELS[period]}»\n"
+        f"Трафик за период «{REPORT_LABELS[period]}»\n"
         f"RX (от клиента) — {format_bytes(totals['rx'])}\n"
         f"TX (к клиенту) — {format_bytes(totals['tx'])}\n"
         f"Начало учёта — {started}\nДо {end}\n{coverage}"
@@ -431,7 +449,24 @@ async def send_traffic_report(message, socket_path, pubkey, period, *, text_only
         await message.answer(caption)
         return
     chart = await asyncio.to_thread(traffic_chart, report["series"], format_bytes)
-    await message.answer_photo(BufferedInputFile(chart, filename="traffic.png"), caption=caption)
+    group_size = (len(report["series"]) + CHART_MAX_BARS - 1) // CHART_MAX_BARS
+    minutes = report["resolution"] * group_size // 60
+    duration = f"{minutes} мин" if minutes % 60 else f"{minutes // 60} ч"
+    caption += f"\nШаг графика — {duration}"
+    buttons = [
+        InlineKeyboardButton(text=label, callback_data=build_callback_data(CB_STATS, pubkey, window, detail))
+        for window, detail, label in DETAIL_VIEWS.get(period, ())
+        if (window, detail) != (period, bucket)
+    ]
+    if bucket:
+        overview = "24h" if period == "1h" else period
+        buttons.append(InlineKeyboardButton(
+            text="К обзору", callback_data=build_callback_data(CB_STATS, pubkey, overview),
+        ))
+    markup = InlineKeyboardMarkup(inline_keyboard=[[button] for button in buttons]) if buttons else None
+    await message.answer_photo(
+        BufferedInputFile(chart, filename="traffic.png"), caption=caption, reply_markup=markup,
+    )
 
 
 async def cmd_addclient(
